@@ -19,7 +19,7 @@ UI font at 13px.
 1. **Header**, 42px, bottom border. In the tree: `Files` (semibold), the folder's name right
    aligned in `t.dim` 12px, and `+` (opens the menu for the root). With a file open: `←` first,
    then `Files`, the file's path, a `●` in `t.blocked` when there are unsaved edits, and buttons:
-   `Source` / `Preview` (Markdown only), `Save` (primary while dirty, `Saving…` while saving), or
+   `Source` / `Preview` (Markdown only), `PDF` (in Preview; `Exporting…` while it runs), `Save` (primary while dirty, `Saving…` while saving), or
    `read-only` in 11px `t.dim` when the file can't be saved.
    In the tree, `⌕` before `+` (`t.accent` while the search is open).
 2. **Search** (while open), under the header, bottom border: an input (26px, `t.accent` border,
@@ -109,6 +109,18 @@ A click on:
   shows that one file read-only: header with ← (back through links followed in it), the file name,
   `Source` / `Preview`, `Open` for a PDF, ✕ (`closeOverlay(props().overlay)`); Markdown in a
   centered column at most 900 px wide, 15 px text; pictures fit that column.
+- **PDF** (in the header and the viewer window's header while a Markdown or diagram file is in
+  Preview) exports the text in the editor (unsaved edits too) with `pdf.mjs`: `node` loads marked
+  15.0.12 (fetched once into `data/files-plus-diagrams/lib/`, SHA-256 checked), mermaid and bpmn-js
+  in headless Chrome, turns the Markdown into HTML (GFM; YAML front matter dropped) in an inert
+  `DOMParser` document, removes `script`, frames, `object` / `embed`, `on*` attributes and
+  `javascript:` links, draws ```` ```mermaid ```` / ```` ```bpmn ```` blocks as SVG at their natural
+  size (at most the page's width; a broken one shows its error in red above the source), and
+  `Page.printToPDF` prints A4 with the file name and `n / total` in the footer. Local images (up to
+  40) are staged with `stageImage` (so another machine's come over too) and swapped in by their
+  `src`; others resolve against the file's folder (this computer) or the web. The PDF goes to
+  `~/Downloads/<name>.pdf` (`(1)`, `(2)`… when taken) and opens in the PDF app; the notification
+  says how many diagrams failed or images are missing. A diagram file exports as its one diagram.
 - **Size and date** on each row, right of the name in 11px `t.dim`: files `bytes · when`, folders
   `when` (`14:05` today, `13 Nov` this year, `13 Nov 2025` before); a tooltip has the exact bytes
   and `modified 13 Nov 2026 14:05`. The listing script collects the entries' paths and ends with
@@ -196,11 +208,15 @@ file, New folder (inside a folder, or beside a file), Move to Trash (`/usr/bin/t
 - `mods/files-plus/media.js`: `pull` (the chunked copy here), `localCopy` (cached copies for
   playing), `download` (to `~/Downloads`), `upload` (chunks piped into `hc exec -i`),
   `stageImage` (a Markdown image into the app folder, with its pixel size), `pdfPreview` (the
-  first page), `renderDiagrams` (runs `diagrams.mjs` with a job file), `openVideo`, `openInBrowser`, `Player` (the audio bar), `newDownload` / `downloadView` (the
+  first page), `renderDiagrams` (runs `diagrams.mjs` with a job file), `exportPdf` (runs `pdf.mjs`), `openVideo`, `openInBrowser`, `Player` (the audio bar), `newDownload` / `downloadView` (the
   transfer bar), `sweepCache`. The queue (`enqueue`, `next`) and `drop` live in `main.js`;
   drops arrive through `.on_drop(e => e.paths)` on the tree and on each row.
 - `mods/files-plus/search.js`: `listAll` (the file list), `matchNames` (the filter),
   `grepContents` (rg / git grep / grep, parsed as `path:line:text`), `highlight`, `excerpt`.
+- `mods/files-plus/chrome.mjs`: shared by both Node scripts: the pinned libraries (`LIBS`,
+  `library`), `chrome()` (headless over `--remote-debugging-pipe`) and `openTab`.
+- `mods/files-plus/pdf.mjs`: the PDF export (marked + mermaid + bpmn-js in one page, `render(…)`,
+  `Page.printToPDF`), run by `exportPdf` in `media.js` with a job file; prints `{ ok, errors, missing }`.
 - `mods/files-plus/diagrams.mjs`: a Node.js script (no packages) that drives Chrome over the
   DevTools protocol (`Target.createTarget`, `Runtime.evaluate` of `draw(kind, source)`,
   `Page.captureScreenshot` with a clip and a transparent background) and prints `{ results }`.
@@ -272,6 +288,8 @@ file, New folder (inside a folder, or beside a file), Move to Trash (`/usr/bin/t
 - A `.bpmn` file and a `.mmd` file open as their diagram; `Source` shows the text and saves.
 - A two-page PDF shows page 1 and `Page 1 of 2`; `Open` opens it in the PDF app.
 - A relative link in the Markdown opens the linked file in the panel.
+- PDF on a Markdown file with a table, a local image and a ```` ```mermaid ```` block saves
+  `~/Downloads/<name>.pdf` with all three and page numbers, and opens it; again gives `<name> (1).pdf`.
 - ⤢ on an open `README.md` shows it in a big dialog with the text in a centered column; ✕ closes it.
 - Right-click → Rename, New file, New folder and Move to Trash work, here and on another machine.
 - ⌘-click two files and Shift-click a third: `3 selected`; Move, then right-click a folder → Paste

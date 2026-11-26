@@ -89,14 +89,18 @@ async function localCopy(src, on, hooks = {}) {
 // Saves `src` from machine `on` into ~/Downloads, as "name (1).ext" when the name is taken. Returns the path.
 export async function download(src, on, hooks = {}) {
   const n = await sizeOf(src, on);
-  const name = src.slice(src.lastIndexOf("/") + 1);
+  const dst = await freeDownload(src.slice(src.lastIndexOf("/") + 1));
+  await pull(src, on, dst, n, hooks);
+  return dst;
+}
+
+// A free path in ~/Downloads for `name`: "name (1).ext", "(2)"… when taken.
+async function freeDownload(name) {
   const pick = await exec("sh", ["-c", 'd="$HOME/Downloads"; b=$1; f="$d/$b"; i=1; '
     + 'while [ -e "$f" ] || [ -e "$f.part" ]; do case "$b" in ?*.*) f="$d/${b%.*} ($i).${b##*.}";; *) f="$d/$b ($i)";; esac; i=$((i+1)); done; '
     + 'mkdir -p "$d" && echo "$f"', "media", name]);
   if (pick.code !== 0) throw new Error(pick.stderr.trim() || "Cannot write to ~/Downloads");
-  const dst = pick.stdout.trim();
-  await pull(src, on, dst, n, hooks);
-  return dst;
+  return pick.stdout.trim();
 }
 
 // Copies the local file `src` to `dst` on machine `on` (or here when `on` is null). Never overwrites.
@@ -202,6 +206,32 @@ export async function renderDiagrams(items, dark) {
     const x = byId.get(id);
     return !x ? { error: "not drawn" } : x.error ? { error: x.error } : { rel: relToApp(x.file), w: x.w, h: x.h, file: x.file };
   });
+}
+
+// The Markdown `markdown` (shown as `title`) printed to ~/Downloads/<title>.pdf by pdf.mjs (Node.js +
+// headless Chrome). `images`: [{ src as written, abs path on machine `on` }], copied here first; `folder`
+// (this computer only) resolves the rest. Returns { path, errors (diagrams not drawn), missing (images) }.
+const fileUrl = p => "file://" + p.split("/").map(encodeURIComponent).join("/");
+export async function exportPdf(markdown, title, images, folder, on) {
+  const staged = {};
+  for (const { src, abs } of images) {
+    try { staged[src] = fileUrl(`${appHome()}/${(await stageImage(abs, on)).rel}`); } catch { /* shows as missing */ }
+  }
+  const out = await freeDownload(title.replace(/\.[^.]*$/, "") + ".pdf");
+  const dir = `${appHome()}/${DIAGRAMS}`, jobFile = `${dir}/pdf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.json`;
+  const mk = await exec("mkdir", ["-p", dir]);
+  if (mk.code !== 0) throw new Error(mk.stderr.trim() || "Cannot create the diagram folder");
+  await writeTextFile(jobFile, JSON.stringify({ libDir: `${dir}/lib`, out, title, markdown, images: staged,
+    base: on || !folder ? null : fileUrl(folder.replace(/\/*$/, "/")) }), null);
+  let r;
+  try { r = await exec("node", [`${appHome()}/mods/files-plus/pdf.mjs`, jobFile], { timeout: 120000 }); }
+  catch { throw new Error("Install Node.js to export PDFs"); }
+  finally { exec("rm", ["-f", jobFile]).catch(() => null); }
+  let res;
+  try { res = JSON.parse(r.stdout.trim().split("\n").pop()); }
+  catch { throw new Error((r.stderr.trim().split("\n").pop() || "Cannot export the PDF").slice(0, 300)); }
+  if (res.error) throw new Error(res.error);
+  return { path: out, errors: res.errors ?? 0, missing: res.missing ?? 0 };
 }
 
 export async function sweepCache() {

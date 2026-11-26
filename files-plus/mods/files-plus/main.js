@@ -7,11 +7,12 @@
 // files-plus: the Markdown preview shows its local images; a PDF shows its first page.
 // files-plus: ⌕ (or ⌘K through keys.json: "cmd-k": "files-plus.search") searches the folder by file name or by content (search.js).
 // files-plus: with a file open, ⌕ (or ⌘F / Ctrl+F) finds in it; the preview scrolls to the paragraph with the match.
+// files-plus: PDF (in the header of a Markdown or diagram preview) prints the preview to ~/Downloads/<name>.pdf (pdf.mjs).
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextView, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, openOverlay, closeOverlay, props, notify, home, nextCommand, shared, setShared } from "herdr";
 import { Buffer } from "buffer";
-import { Player, AUDIO, VIDEO, HTML, openVideo, openInBrowser, sweepCache, newDownload, downloadView, download, upload, stageImage, pdfPreview, renderDiagrams } from "./media.js";
+import { Player, AUDIO, VIDEO, HTML, openVideo, openInBrowser, sweepCache, newDownload, downloadView, download, upload, stageImage, pdfPreview, renderDiagrams, exportPdf } from "./media.js";
 import { listAll, matchNames, grepContents, highlight, excerpt, MAX_LINES } from "./search.js";
 
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|svg|ico|tiff?)$/i;
@@ -674,6 +675,7 @@ export default class Files extends View {
         .when(Boolean(this.file) && this.dirty, el => el.child(div().flex_none().text_color(t.blocked).child("●")))
         .when(Boolean(this.file) && Boolean(this.code), el => el.child(this.findButton("files-find-open", t)))
         .when(Boolean(this.file) && Boolean(this.code) && PREVIEWABLE.test(this.file ?? ""), el => el.child(this.button("files-md-mode", this.preview ? "Source" : "Preview", cx => { this.preview = !this.preview; this.loadMdImages(cx); cx.notify(); }, t)))
+        .when(Boolean(this.file) && Boolean(this.code) && this.preview && PREVIEWABLE.test(this.file ?? ""), el => el.child(this.pdfButton("files-md-pdf", t)))
         .when(this.pdf?.status === "ready", el => el.child(this.button("files-pdf-open", "Open", () => { exec(window()?.platform === "macos" ? "open" : "xdg-open", [this.pdf.local]).catch(() => null); }, t)))
         .when(Boolean(this.file) && this.editable, el => el.child(this.button("files-save", this.saving ? "Saving…" : "Save", cx => this.save(cx), t, this.dirty ? "primary" : undefined)))
         .when(Boolean(this.file) && Boolean(this.code) && !this.editable, el => el.child(div().flex_none().text_size(11).text_color(t.dim).child("read-only")))
@@ -1189,6 +1191,33 @@ export default class Files extends View {
     this.leave(cx => this.show(rel, cx), cx);
   }
 
+  // PDF: the preview (with its images and diagrams, for paper) printed to ~/Downloads, then opened.
+  pdfButton(id, t) {
+    return this.button(id, this.exporting === this.file ? "Exporting…" : "PDF", cx => this.exportPdf(cx), t)
+      .tooltip("Export the preview to a PDF in ~/Downloads");
+  }
+
+  exportPdf(cx) {
+    const file = this.file, on = this.on ?? null;
+    if (!file || !this.code || this.exporting) return;
+    const text = this.code.value(), kind = file.match(DIAGRAM_FILE)?.[1].toLowerCase();
+    const markdown = !kind ? text : "```" + (kind === "bpmn" ? "bpmn" : "mermaid") + "\n" + text + "\n```\n";
+    const dec = s => { try { return decodeURIComponent(s); } catch { return s; } };
+    const images = [...new Map(mdParts(markdown).filter(p => p.image && IMAGE.test(this.mdImagePath(p.image)))
+      .map(p => [p.image, { src: dec(p.image), abs: this.mdImagePath(p.image) }])).values()].slice(0, MAX_MD_IMAGES);
+    this.exporting = file; cx.notify();
+    cx.spawn(async cx => {
+      try {
+        const r = await exportPdf(markdown, baseOf(file), images, `${this.root}/${parentOf(file)}`, on);
+        const shown = r.path.startsWith(home() + "/") ? `~${r.path.slice(home().length)}` : r.path;
+        const notes = [r.errors && `${r.errors} diagram${r.errors > 1 ? "s" : ""} could not be drawn`, r.missing && `${r.missing} image${r.missing > 1 ? "s" : ""} missing`].filter(Boolean);
+        notify({ title: "Exported to PDF", body: [shown, ...notes].join(" · "), timeout: 6000 });
+        exec(window()?.platform === "macos" ? "open" : "xdg-open", [r.path]).catch(() => null);
+      } catch (e) { notify({ title: "PDF export failed", body: String(e?.message ?? e), level: "error" }); }
+      finally { this.exporting = null; cx.notify(); }
+    });
+  }
+
   // Opens the shown file's preview in the viewer window.
   expand() {
     openOverlay({ mod: "files-plus", kind: "dialog", width: 0.92, height: 0.92,
@@ -1203,6 +1232,7 @@ export default class Files extends View {
       .child(div().flex_1().min_w(0).truncate().font_semibold().child(this.file ?? ""))
       .when(Boolean(this.code), el => el.child(this.findButton("files-view-find", t)))
       .when(Boolean(this.code) && PREVIEWABLE.test(this.file ?? ""), el => el.child(this.button("files-view-mode", this.preview ? "Source" : "Preview", cx => { this.preview = !this.preview; this.loadMdImages(cx); cx.notify(); }, t)))
+      .when(Boolean(this.code) && this.preview && PREVIEWABLE.test(this.file ?? ""), el => el.child(this.pdfButton("files-view-pdf", t)))
       .when(this.pdf?.status === "ready", el => el.child(this.button("files-view-open", "Open", () => { exec(window()?.platform === "macos" ? "open" : "xdg-open", [this.pdf.local]).catch(() => null); }, t)))
       .child(div().id("files-view-close").w(20).flex_none().text_center().cursor_pointer().text_color(t.muted).hover(s => s.text_color(t.foreground))
         .on_click(() => closeOverlay(props()?.overlay)).child("✕"));
